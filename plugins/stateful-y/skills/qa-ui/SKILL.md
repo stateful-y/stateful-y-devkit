@@ -34,7 +34,7 @@ The `profile` manifest names the backend. The profile's Front end section names 
 | `source` | backend | `../qa-source/SKILL.md` | QA `units source` | incremental |
 | `docstrings` | backend | `../qa-docstrings/SKILL.md` | QA `units source` | incremental |
 | `tests` | backend | `../qa-tests/SKILL.md` | QA `tests`, `units tests` | incremental |
-| `design` | backend | `../qa-design/SKILL.md` | QA `imports` | full |
+| `design` | backend | `../qa-design/SKILL.md` | QA `imports`, `patterns` | full |
 | `docs` | both | `../qa-docs/SKILL.md` | QA `docs` | full |
 | `assets` | project | `../qa-assets/SKILL.md` | none | full |
 | `frontend-source` | front end | `../qa-ui-frontend-source/SKILL.md` | `ts-units` | incremental |

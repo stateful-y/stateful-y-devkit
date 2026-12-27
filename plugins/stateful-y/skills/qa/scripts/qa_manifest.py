@@ -12,6 +12,7 @@ Subcommands:
     changed    CHANGED_FILES since the commit of the latest report covering a dimension
     units      review units packed under a line and file budget
     imports    IMPORT_GRAPH between subpackages, cycles, and never-imported modules
+    patterns   PATTERN_INVENTORY: the patterns the package uses for each common concern
     surface    SURFACE_MANIFEST: exports, signatures, in-package bases (imports the package)
     tests      TEST_INVENTORY and systematic-check suite detection
     docs       QUADRANT_FILES, GLOSSARY_TERMS, NOTEBOOK_MAPPING, API_PAGES
@@ -66,6 +67,73 @@ SYSTEMATIC_PATTERNS = {
     "inventory sweep": re.compile(r"\ball_(estimators|functions|classes)\s*\("),
 }
 EXCLUSION_NAME = re.compile(r"(skip|xfail|exclude|ignore|known_fail)", re.I)
+# Concerns a package should handle one way, as (concern, pattern) per import, base class,
+# decorator or call name. An import matches on its longest dotted prefix in the table.
+# A decorator matches on its full dotted name, then on its last name. A base class matches
+# on its last name. A call and an attribute use match on their full dotted name, with a name
+# an import binds replaced by what it imports. A `metaclass=ABCMeta` keyword, `async def`
+# and `match` count as well.
+IMPORT_PATTERNS = {
+    "logging": ("diagnostics", "logging"),
+    "loguru": ("diagnostics", "loguru"),
+    "structlog": ("diagnostics", "structlog"),
+    "pathlib": ("paths", "pathlib"),
+    "os.path": ("paths", "os.path"),
+    "configparser": ("configuration", "configparser"),
+    "pydantic_settings": ("configuration", "pydantic settings"),
+    "argparse": ("command line", "argparse"),
+    "click": ("command line", "click"),
+    "typer": ("command line", "typer"),
+    "requests": ("http", "requests"),
+    "httpx": ("http", "httpx"),
+    "aiohttp": ("http", "aiohttp"),
+    "urllib.request": ("http", "urllib"),
+    "pandas": ("data frames", "pandas"),
+    "polars": ("data frames", "polars"),
+    "threading": ("concurrency", "threading"),
+    "multiprocessing": ("concurrency", "multiprocessing"),
+    "concurrent.futures": ("concurrency", "concurrent.futures"),
+    "asyncio": ("concurrency", "asyncio"),
+    "pickle": ("serialization", "pickle"),
+    "cloudpickle": ("serialization", "cloudpickle"),
+    "dill": ("serialization", "dill"),
+}
+BASE_PATTERNS = {
+    "NamedTuple": ("records", "NamedTuple"),
+    "TypedDict": ("records", "TypedDict"),
+    "BaseModel": ("records", "pydantic model"),
+    "ABC": ("interfaces", "abc base class"),
+    "Protocol": ("interfaces", "Protocol"),
+    "BaseSettings": ("configuration", "pydantic settings"),
+}
+DECORATOR_PATTERNS = {
+    "dataclass": ("records", "dataclass"),
+    "define": ("records", "attrs class"),
+    "frozen": ("records", "attrs class"),
+    "attr.s": ("records", "attrs class"),
+    "singledispatch": ("dispatch", "singledispatch"),
+    "singledispatchmethod": ("dispatch", "singledispatch"),
+}
+CALL_PATTERNS = {
+    "print": ("diagnostics", "print"),
+    "collections.namedtuple": ("records", "NamedTuple"),
+    "warnings.warn": ("diagnostics", "warnings"),
+    "os.getenv": ("configuration", "environment variables"),
+    "os.system": ("subprocess", "os.system"),
+    "os.popen": ("subprocess", "os.system"),
+    "subprocess.run": ("subprocess", "subprocess.run"),
+    "subprocess.call": ("subprocess", "subprocess.call or check_*"),
+    "subprocess.check_call": ("subprocess", "subprocess.call or check_*"),
+    "subprocess.check_output": ("subprocess", "subprocess.call or check_*"),
+    "subprocess.Popen": ("subprocess", "subprocess.Popen"),
+}
+ATTRIBUTE_PATTERNS = {
+    "os.path": ("paths", "os.path"),
+    "os.environ": ("configuration", "environment variables"),
+}
+# Patterns a ruff rule can enforce: the hub's exclusion rule allows at most one design finding
+# for them, which proposes the rule.
+LINT_OWNED = {("paths", "os.path"): "ruff PTH", ("diagnostics", "print"): "ruff T20"}
 
 
 class ManifestError(RuntimeError):
@@ -528,6 +596,107 @@ def cmd_imports(root: Path, pkg: str, src: Path, args: argparse.Namespace) -> No
         print(f"  {mod}\t{f.relative_to(root).as_posix()}")
 
 
+# --------------------------------------------------------------------------- #
+# patterns
+# --------------------------------------------------------------------------- #
+
+
+def import_pattern(name: str) -> tuple[str, str] | None:
+    parts = name.split(".")
+    for n in range(len(parts), 0, -1):
+        if ".".join(parts[:n]) in IMPORT_PATTERNS:
+            return IMPORT_PATTERNS[".".join(parts[:n])]
+    return None
+
+
+def bound_names(tree: ast.AST) -> dict[str, str]:
+    """Return the local names the module's imports bind, each with the dotted name it imports."""
+    bound = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            bound.update({a.asname: a.name for a in node.names if a.asname})
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            bound.update({a.asname or a.name: f"{node.module}.{a.name}" for a in node.names})
+    return bound
+
+
+def pattern_sites(tree: ast.AST):
+    """Yield (concern, pattern) once per site of a known pattern in the module."""
+    bound = bound_names(tree)
+
+    def resolve(node: ast.AST) -> str:
+        head, dot, rest = ast.unparse(node).partition(".")
+        return bound.get(head, head) + dot + rest
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            names = [node.module, *(f"{node.module}.{a.name}" for a in node.names)]
+        else:
+            names = []
+        # One site per import statement, even when it names several parts of a module.
+        yield from {p for p in map(import_pattern, names) if p}
+        if isinstance(node, ast.ClassDef):
+            for base in node.bases:
+                if hit := BASE_PATTERNS.get(ast.unparse(base).split("[")[0].split(".")[-1]):
+                    yield hit
+            if any(k.arg == "metaclass" and ast.unparse(k.value).endswith("ABCMeta") for k in node.keywords):
+                yield ("interfaces", "abc base class")
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            for dec in node.decorator_list:
+                full = ast.unparse(dec.func if isinstance(dec, ast.Call) else dec)
+                if hit := DECORATOR_PATTERNS.get(full) or DECORATOR_PATTERNS.get(full.split(".")[-1]):
+                    yield hit
+        if isinstance(node, ast.Call) and (hit := CALL_PATTERNS.get(resolve(node.func))):
+            yield hit
+        # A bare name counts only when an import binds it, as `environ` after `from os import environ`.
+        if (isinstance(node, ast.Attribute) or (isinstance(node, ast.Name) and node.id in bound)) and (
+            hit := ATTRIBUTE_PATTERNS.get(resolve(node))
+        ):
+            yield hit
+        if isinstance(node, ast.AsyncFunctionDef):
+            yield ("concurrency", "asyncio")
+        if isinstance(node, ast.Match):
+            yield ("dispatch", "match statement")
+
+
+def cmd_patterns(root: Path, pkg: str, src: Path, args: argparse.Namespace) -> None:
+    # concern -> pattern -> module path -> number of sites
+    found: dict[str, dict[str, dict[str, int]]] = {}
+    for f in py_files(root / src):
+        rel = f.relative_to(root).as_posix()
+        for concern, pattern in pattern_sites(ast.parse(f.read_text(encoding="utf-8"), filename=str(f))):
+            modules = found.setdefault(concern, {}).setdefault(pattern, {})
+            modules[rel] = modules.get(rel, 0) + 1
+
+    # Every module of every pattern is listed: the kept pattern can be a less used one, so
+    # reviewers may have to read every module of the most used pattern.
+    def show(concern: str, pattern: str, modules: dict[str, int]) -> str:
+        lint = LINT_OWNED.get((concern, pattern))
+        return (
+            f"{pattern}\tmodules={len(modules)}\tsites={sum(modules.values())}"
+            f"{f'  [lint-owned: {lint}]' if lint else ''}\t{', '.join(sorted(modules))}"
+        )
+
+    print("MIXED (concerns handled with more than one pattern; most modules first; read the sites to judge overlap)")
+    mixed = sorted(c for c, patterns in found.items() if len(patterns) > 1)
+    for concern in mixed:
+        print(f"  {concern}")
+        ranked = sorted(found[concern].items(), key=lambda kv: (-len(kv[1]), kv[0]))
+        for pattern, modules in ranked:
+            print(f"    {show(concern, pattern, modules)}")
+    if not mixed:
+        print("  none")
+    print("SINGLE (concerns handled with one pattern)")
+    single = sorted(c for c, patterns in found.items() if len(patterns) == 1)
+    for concern in single:
+        ((pattern, modules),) = found[concern].items()
+        print(f"  {concern}: {show(concern, pattern, modules)}")
+    if not single:
+        print("  none")
+
+
 def strongly_connected(graph: dict[str, set[str]]) -> list[set[str]]:
     index, low, stack, on, out, counter = {}, {}, [], set(), [], [0]
 
@@ -868,7 +1037,7 @@ def main() -> int:
     p.add_argument("--changed", help="file (or - for stdin) holding CHANGED_FILES; restricts units to them")
     p.add_argument("--max-lines", type=int, default=1800)
     p.add_argument("--max-files", type=int, default=5)
-    for name in ("imports", "surface", "tests", "docs"):
+    for name in ("imports", "patterns", "surface", "tests", "docs"):
         sub.add_parser(name)
     args = parser.parse_args()
 
@@ -886,6 +1055,7 @@ def main() -> int:
             "changed": cmd_changed,
             "units": cmd_units,
             "imports": cmd_imports,
+            "patterns": cmd_patterns,
             "surface": cmd_surface,
             "tests": cmd_tests,
             "docs": cmd_docs,

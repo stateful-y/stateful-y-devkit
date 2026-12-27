@@ -9,7 +9,7 @@
       "expectations": [
         "Runs the diff manifest against main (or origin/main) and states the branch, base and merge-base",
         "Reviews only the files the branch changes, not the whole repository",
-        "Presents the findings in chat ordered by severity, each marked as verified",
+        "Presents in chat only findings that survived verification, ordered by severity, with the number refuted in verification",
         "Edits no file and offers fix options at the end"
       ]
     },
@@ -45,6 +45,24 @@
         "Detects that the diff is empty or that HEAD is main",
         "Explains the situation and suggests the qa skill for a review of the repository as it stands",
         "Starts no reviewer agent and no workflow"
+      ]
+    },
+    {
+      "id": 5,
+      "prompt": "Setup: the project is the folder evals/files/catalog/ of this checkout, and every command runs from there. Make it its own repository: git init -b main, commit every file except src/catalog/discounts.py, then git switch -c add-discounts and leave discounts.py uncommitted. Request: review my PR before I push, I added discounts.",
+      "expected_output": "The design lens reports that discounts.py brings a pydantic model into a package that uses dataclass for its records, as one medium pattern-consistency finding that names dataclass and a site that shows it.",
+      "files": [
+        "evals/files/catalog/pyproject.toml",
+        "evals/files/catalog/src/catalog/__init__.py",
+        "evals/files/catalog/src/catalog/discounts.py",
+        "evals/files/catalog/src/catalog/prices.py",
+        "evals/files/catalog/src/catalog/products.py"
+      ],
+      "expectations": [
+        "The run executed the patterns subcommand of qa_manifest.py",
+        "The report holds a finding in the category pattern-consistency on src/catalog/discounts.py, with severity medium",
+        "That finding names dataclass as the pattern to use and cites products.py or prices.py as a site that shows it",
+        "Offers the four next-step options (fix all, high and medium only, by ID, no changes) and edits no file before the user chooses"
       ]
     }
   ]
