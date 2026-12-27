@@ -51,7 +51,7 @@ Cost guidance, state it to the user before launching. A full no-args run fans ou
 
 `.claude/qa-profile.md` records what the manifests cannot detect. It is optional: without it, the run uses the manifests plus the convention files the `profile` manifest lists (`CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, `.github/copilot-instructions.md`), and every category whose inputs are missing is reported as not applicable rather than guessed. With it, the profile wins over inference. It is committed to the repo and reviewed like code.
 
-`--init-profile` drafts it: run the `profile` manifest, read the convention files and the docs' explanation index, fill in the sections below with what they state (cite the source file for each rule), write `.claude/qa-profile.md`, and show it to the user. Leave a section as `(none)` rather than invent content. The template:
+`--init-profile` drafts it: run the `profile` manifest, read the convention files and the docs' explanation index, fill in the sections below with what they state (cite the source file for each rule), write `.claude/qa-profile.md`, and show it to the user. Leave a section as `(none)` rather than invent content. Fill the Patterns section only from what the convention files state, never from the `patterns` manifest, because a profile entry outranks the pattern most modules use. The template:
 
 ```markdown
 # QA profile
@@ -102,6 +102,11 @@ coverage), plus scaffolding skills whose test templates define a dedicated test 
 ## Library idioms
 Core libraries whose idioms `source` reviewers check, one line each on what "idiomatic" means here.
 
+## Patterns
+The pattern the project uses for each concern (see Pattern consistency), any second pattern it
+allows with the reason, and concerns the `patterns` manifest does not detect. `(none)` means the
+order under Which pattern is kept applies, from its step 2.
+
 ## Docs
 Glossary file, companion-notebook conventions, how API pages are addressed, which module docstrings
 reach the built site, and reference docstrings that show correct section placement.
@@ -121,7 +126,7 @@ Spokes running simplification categories pass the accepted entries (file, slug, 
 **Severity rubric.** Every reviewer receives the project's data contract (profile, else the convention files) as part of its prompt.
 
 - `high`: violates the project's data contract, is a correctness bug, or is a docstring/doc/comment asserting something false.
-- `medium`: inconsistency between sibling components (class families, parallel modules), or between code and stated conventions (convention files, profile, explanation docs, project skills). Also misleading structure, a closed list: an extension point with no second implementation presented as pluggable (a registry with one entry, a base class with one subclass named as a family); a parameter that nothing reads; test machinery implying coverage that does not exist (parametrized cases that collapse to one code path). This list is amended only by editing this file, never by reviewer analogy.
+- `medium`: inconsistency between sibling components (class families, parallel modules), or between code and stated conventions (convention files, profile, explanation docs, project skills). Two overlapping patterns for one concern are also `medium` (see Pattern consistency). Also misleading structure, a closed list: an extension point with no second implementation presented as pluggable (a registry with one entry, a base class with one subclass named as a family); a parameter that nothing reads; test machinery implying coverage that does not exist (parametrized cases that collapse to one code path). This list is amended only by editing this file, never by reviewer analogy.
 - `low`: judgment-call improvements (clarity, better tests or docs); every simplification finding not matching the misleading-structure list above.
 
 **Finding format.** Every finding is a JSON object:
@@ -174,6 +179,28 @@ The default style is modelled on scikit-learn: a name says what the code does, c
 
 **Severity of naming findings.** A name that states something false (a `get_` that returns nothing, a `delete_` that does not delete) is `high`. A verb or prefix used against its meaning, above or in the profile, is `medium`. The same concept under two parameter names is also `medium`. Both are inconsistencies with a stated convention. A name that is unclear on its own or not verb-first is `low`. Every naming suggestion states the new name; for an exported name it also says the rename breaks callers outside the package.
 
+## Pattern consistency
+
+A package handles each concern with one pattern. A concern is a job the code does in several places. The `patterns` manifest detects these concerns: records, interfaces, diagnostics, configuration, paths, command line, http, data frames, concurrency, subprocess, serialization and dispatch. Two patterns overlap when they do the same job for the same kind of caller. An example is a `dataclass` in one module and a pydantic model in another, both for internal records. Overlapping patterns make each module read differently, and a fix made to one pattern does not reach the other.
+
+The `patterns` manifest lists, per concern, each pattern it detects with the modules that use it and the number of its sites. It prints no line numbers: find the sites by reading the listed modules. A site is one place where the manifest detects a pattern: an import, a base class, a decorator, a call, an attribute use such as `os.path`, or a syntax form such as `async def`. Patterns are ranked by modules, because the kinds of site differ in how often they appear. A concern under `MIXED` is a candidate, not a finding: read the sites to judge overlap. Also compare each concern under `SINGLE` with the pattern the profile or the convention files name, and report a mismatch.
+
+**Which pattern is kept**, in this order:
+
+1. The pattern the profile's Patterns section names.
+2. The pattern the convention files state.
+3. The pattern most modules use.
+4. When two or more patterns tie for most modules, no pattern is kept: the finding names the candidates and asks the user to choose.
+
+**Not a finding:**
+
+- Two patterns that serve different needs, where the code shows the need. An example is a pydantic model that validates user input next to a `dataclass` for internal state. Another is `warnings` for messages to the caller next to `logging` for operator output.
+- A pattern a library imposes at its boundary, such as a `TypedDict` with the same keys as a third-party payload.
+- A second pattern the profile's Patterns section allows.
+- A pattern the manifest marks `lint-owned`, which means a ruff rule can enforce it. The exclusion rule applies: at most one `design` finding proposes the lint rule.
+
+**Severity and finding format.** A `pattern-consistency` finding is `medium` (see Severity rubric), also when the pattern contradicts the profile or the convention files. Write one finding per concern. Set `file` to the first module, in path order, that uses a pattern to move; with no kept pattern, use the first module of any candidate. The `id` slug names the concern, such as `records-overlapping-patterns`, so the `id` stays the same across runs. The evidence lists each pattern with its sites. The suggestion names the pattern to keep and the sites to move. `pattern-consistency` is not a simplification category, because moving sites to one pattern can add lines.
+
 ## Phase 0: Shared baseline (before any review)
 
 Run from the project root:
@@ -185,7 +212,7 @@ cat .claude/qa-profile.md 2>/dev/null || echo "(no .claude/qa-profile.md; using 
 cat reviews/accepted.md 2>/dev/null || echo "(no reviews/accepted.md yet)"
 ```
 
-`profile` prints `PACKAGE` (import name and source root), `SUBPACKAGES` with line counts, `GATES`, `DOCS`, `CONVENTIONS`, `SKILLS`, and `REVIEWS` (accepted count, latest reports with their dimensions and SHAs). If it picks the wrong package, or the profile names one, pass `--package NAME` or `--source-root PATH` to every later manifest call, before the subcommand (`python3 $QA --package NAME units source`). `PACKAGE none` means that the script found no Python package under `src/` or the project root. When the profile names one, or the project holds one in another place, pass it with these options. Otherwise only the `assets` dimension can run. Say so, run `assets` if the request includes it, and report the other dimensions as not applicable. Read the convention files it lists and extract the data contract, conventions, and layering rules the profile does not already state; every reviewer prompt receives them as `PROJECT_CONTRACT`. The source and design reviewers also receive the Naming conventions section of this hub, with the profile's Naming section applied on top, as `NAMING_CONVENTIONS`. Keep the accepted-finding IDs and justifications for Phase 4 and for simplification-category reviewer inputs, along with the most recent prior report. Then run each selected spoke's manifests (Phase 0 sections in the spokes). If a manifest command fails, stop and report; never substitute agent guesses for manifest data.
+`profile` prints `PACKAGE` (import name and source root), `SUBPACKAGES` with line counts, `GATES`, `DOCS`, `CONVENTIONS`, `SKILLS`, and `REVIEWS` (accepted count, latest reports with their dimensions and SHAs). If it picks the wrong package, or the profile names one, pass `--package NAME` or `--source-root PATH` to every later manifest call, before the subcommand (`python3 $QA --package NAME units source`). `PACKAGE none` means that the script found no Python package under `src/` or the project root. When the profile names one, or the project holds one in another place, pass it with these options. Otherwise only the `assets` dimension can run. Say so, run `assets` if the request includes it, and report the other dimensions as not applicable. Read the convention files it lists and extract the data contract, conventions, and layering rules the profile does not already state; every reviewer prompt receives them as `PROJECT_CONTRACT`. The source and design reviewers also receive the Naming conventions section of this hub, with the profile's Naming section replacing any rule it overrides, as `NAMING_CONVENTIONS`. The design reviewers also receive the Pattern consistency section, with the profile's Patterns section replacing any rule it overrides, as `PATTERN_RULES`. Keep the accepted-finding IDs and justifications for Phase 4 and for simplification-category reviewer inputs, along with the most recent prior report. Then run each selected spoke's manifests (Phase 0 sections in the spokes). If a manifest command fails, stop and report; never substitute agent guesses for manifest data.
 
 **Changed-files manifest (`CHANGED_FILES`), for incremental per-file dimensions.** Per dimension, the base is the latest `reviews/*-qa.md` whose `Scope:` line covers that dimension over a path containing the requested one, and whose `Commit:` SHA resolves:
 

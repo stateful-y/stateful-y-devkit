@@ -1,5 +1,6 @@
 """The shared agent skills plugin: catalogs, skill text and the QA manifest."""
 
+import ast
 import importlib.util
 import json
 import os
@@ -406,6 +407,96 @@ def test_the_qa_manifest_reads_and_prints_utf8_under_another_locale(tmp_path):
 
     assert result.returncode == 0, result.stderr
     assert "Diátaxis → Notes" in result.stdout
+
+
+def _run_patterns(root, files):
+    (root / "pyproject.toml").write_text('[project]\nname = "demo"\n', encoding="utf-8")
+    (root / "src" / "demo").mkdir(parents=True)
+    (root / "src" / "demo" / "__init__.py").write_text("", encoding="utf-8")
+    for name, text in files.items():
+        (root / "src" / "demo" / name).write_text(text, encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(MANIFEST), "patterns"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    mixed, single = result.stdout.split("SINGLE")
+    return mixed, single
+
+
+def test_the_qa_manifest_lists_concerns_handled_with_several_patterns(tmp_path):
+    mixed, single = _run_patterns(
+        tmp_path,
+        {
+            "a.py": "import logging\nfrom dataclasses import dataclass\n\n@dataclass\nclass A:\n    x: int\n",
+            "b.py": "from pydantic import BaseModel\n\nclass B(BaseModel):\n    x: int\n\nprint(1)\n",
+            "c.py": "import os\n\nos.path.join('a', 'b')\n",
+        },
+    )
+
+    assert "  records\n    dataclass\tmodules=1\tsites=1\tsrc/demo/a.py" in mixed
+    assert "    pydantic model\tmodules=1\tsites=1\tsrc/demo/b.py" in mixed
+    assert "    logging\tmodules=1\tsites=1\tsrc/demo/a.py" in mixed
+    assert "    print\tmodules=1\tsites=1  [lint-owned: ruff T20]\tsrc/demo/b.py" in mixed
+    assert "  paths: os.path\tmodules=1\tsites=1  [lint-owned: ruff PTH]\tsrc/demo/c.py" in single
+
+
+def test_the_qa_manifest_says_none_when_no_concern_is_mixed_or_single(tmp_path):
+    mixed, single = _run_patterns(tmp_path, {"a.py": "X = 1\n"})
+
+    assert mixed.endswith("\n  none\n")
+    assert single.endswith("\n  none\n")
+
+
+def test_the_qa_manifest_lists_every_module_of_a_pattern(tmp_path):
+    files = {f"m{i:02}.py": "import logging\n" for i in range(12)}
+    files["w.py"] = "import warnings\n\nwarnings.warn('x')\n"
+
+    mixed, _ = _run_patterns(tmp_path, files)
+
+    logging_line = next(line for line in mixed.splitlines() if line.startswith("    logging"))
+    assert "modules=12" in logging_line
+    assert all(f"src/demo/m{i:02}.py" in logging_line for i in range(12))
+
+
+@pytest.mark.parametrize(
+    ("source", "site"),
+    [
+        ("from subprocess import run\nrun(['x'])\n", ("subprocess", "subprocess.run")),
+        ("import subprocess as sp\nsp.Popen(['x'])\n", ("subprocess", "subprocess.Popen")),
+        ("from warnings import warn\nwarn('x')\n", ("diagnostics", "warnings")),
+        ("from os import environ\nenviron['A']\n", ("configuration", "environment variables")),
+        ("import os\nos.getenv('A')\n", ("configuration", "environment variables")),
+        ("from collections import namedtuple\nP = namedtuple('P', 'x')\n", ("records", "NamedTuple")),
+        ("from typing import Protocol\nimport pkg\nclass P(Protocol[pkg.T]):\n    pass\n", ("interfaces", "Protocol")),
+        ("import abc\nclass A(metaclass=abc.ABCMeta):\n    pass\n", ("interfaces", "abc base class")),
+        ("import attrs\n@attrs.define\nclass A:\n    x: int\n", ("records", "attrs class")),
+        (
+            "from functools import singledispatch\n@singledispatch\ndef f(x):\n    pass\n",
+            ("dispatch", "singledispatch"),
+        ),
+        ("async def f():\n    pass\n", ("concurrency", "asyncio")),
+        ("match 1:\n    case _:\n        pass\n", ("dispatch", "match statement")),
+        ("import concurrent.futures\n", ("concurrency", "concurrent.futures")),
+    ],
+)
+def test_a_pattern_site_is_found_in_each_form(source, site):
+    spec = importlib.util.spec_from_file_location("qa_manifest", MANIFEST)
+    manifest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(manifest)
+
+    assert site in list(manifest.pattern_sites(ast.parse(source)))
+
+
+def test_a_relative_import_is_not_a_pattern_site():
+    spec = importlib.util.spec_from_file_location("qa_manifest", MANIFEST)
+    manifest = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(manifest)
+
+    assert list(manifest.pattern_sites(ast.parse("from .logging import x\n"))) == []
 
 
 def _write_project(root, files):

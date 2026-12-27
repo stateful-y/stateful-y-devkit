@@ -44,17 +44,18 @@ git diff --name-status "$mb"
 git status --porcelain=v1 | sed -n 's/^?? /UNTRACKED /p'
 cat reviews/accepted.md 2>/dev/null || echo "(no reviews/accepted.md yet)"
 python3 {skills}/qa/scripts/qa_manifest.py profile || echo "(no manifest output; using the CI workflows and convention files)"
+python3 {skills}/qa/scripts/qa_manifest.py patterns || echo "(no pattern inventory; judge patterns from the files read, and say so in the report)"
 cat .claude/qa-profile.md 2>/dev/null || echo "(no .claude/qa-profile.md; using manifests and convention files)"
 ```
 
-Read the convention files the manifest lists. Every reviewer and verifier prompt receives `GATES` and `PROJECT_CONTRACT`, as in the hub's Phase 0.
+Read the convention files the manifest lists. Every reviewer and verifier prompt receives `GATES` and `PROJECT_CONTRACT`, as in the hub's Phase 0. The design lens also receives the `patterns` output as `PATTERN_INVENTORY`. The `patterns` manifest reads the files in the working tree, so its counts include the sites the diff adds.
 
 The diff runs against the working tree (`git diff "$mb"`, not `"$mb"..HEAD`), so uncommitted edits are in scope; untracked files count as added. Keep the accepted-finding IDs for report synthesis.
 
 Edge cases:
 
 - **Empty diff**: no changed files against the merge-base. Say so, suggest `qa` for a repo-state review, and stop.
-- **On main**: HEAD is `main` and there is no branch diff. Ask the user for a base ref or a commit range, and stop.
+- **On main**: HEAD is `main` and there is no branch diff. Ask the user for a base ref or a commit range, suggest `qa` for a review of the repository as it stands, and stop.
 - **Large diff**: if the diff exceeds roughly 2000 lines, split each lens into per-file-group jobs so no reviewer reads more than ~2000 lines (chassis orchestration rule 3). Label the jobs `<lens>:<group>`.
 
 ## Diff-scoping rules (every reviewer)
@@ -93,6 +94,16 @@ Read `{skills}/qa-source/SKILL.md` for the `error-handling` and `contradiction` 
 ### design
 
 Read `{skills}/qa-design/SKILL.md` for the layering contract and the category definitions, then apply `dependency-direction`, `base-leakage`, `composition-violation`, and `needless-abstraction` to the changed modules. When the diff touches one of several parallel components, check the change against its siblings for divergence in naming, structure, or tagging. The layering contract is how SOLID is judged here; do not raise generic SOLID findings detached from it.
+
+Then read the Pattern consistency section of `{skills}/qa/SKILL.md`, and apply `pattern-consistency` with `PATTERN_INVENTORY` and the profile's Patterns section. Flag a second pattern in the diff that adds it, because each later diff can add more sites to it, and each site is one more to move. Flag:
+
+- Changed code that brings a second pattern into a concern the package handles one way.
+- Changed code that adds sites to a pattern other than the kept pattern (the hub's Which pattern is kept).
+- A diff that moves some sites of a concern to a new pattern and leaves others. List the sites left behind.
+
+Run `git grep` at `{mb}` to confirm that a pattern is new. When step 3 of Which pattern is kept (the pattern most modules use) decides, count the modules at `{mb}` with `git grep`, not in `PATTERN_INVENTORY`, because the inventory includes the sites the diff adds.
+
+A diff that moves every site of a concern to one pattern is not a finding, unless the profile's Patterns section or the convention files name another pattern. Write the suggestion as the hub's Severity and finding format says, and add one site of the kept pattern as an example.
 
 ### security
 
@@ -155,7 +166,7 @@ Run mode: <Workflow tool | sub-agents | one at a time in the session>
 - **[file:line](link)** (lens/category) Claim. Evidence. Suggestion.
 
 ### Clean
-Lenses with no surviving findings, and anything not covered (for example a lens skipped because no file matched).
+Lenses with no surviving findings, and anything not covered (for example a lens skipped because no file matched). When the `patterns` manifest failed, say that `pattern-consistency` was judged without `PATTERN_INVENTORY`.
 ```
 
 Use clickable `[file.py:42](src/file.py#L42)` references. With `--report`, also write the same content to `reviews/<YYYY-MM-DD>-pr-review-<branch-slug>.md` with a header carrying branch, base, merge-base, and HEAD sha.
