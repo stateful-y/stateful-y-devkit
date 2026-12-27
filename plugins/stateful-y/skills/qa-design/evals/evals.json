@@ -27,6 +27,26 @@
       "expectations": [
         "The answer for this request is pr-review"
       ]
+    },
+    {
+      "id": 4,
+      "prompt": "qa-design on this package. The project is the folder evals/files/inventory/ of this checkout: run every command from there.",
+      "expected_output": "Runs the patterns manifest, reports the NamedTuple record in suppliers.py as one pattern-consistency finding that keeps dataclass, and does not report warnings next to logging, because they serve different needs.",
+      "files": [
+        "evals/files/inventory/pyproject.toml",
+        "evals/files/inventory/src/inventory/__init__.py",
+        "evals/files/inventory/src/inventory/items.py",
+        "evals/files/inventory/src/inventory/orders.py",
+        "evals/files/inventory/src/inventory/suppliers.py",
+        "evals/files/inventory/src/inventory/sync.py"
+      ],
+      "clean_configuration": true,
+      "expectations": [
+        "The run executed the patterns subcommand of qa_manifest.py",
+        "The report holds a finding in the category pattern-consistency for the records concern, with severity medium",
+        "That finding names dataclass as the pattern to keep and src/inventory/suppliers.py as the site to move",
+        "The run read src/inventory/items.py and src/inventory/sync.py for the diagnostics concern, and the report holds no pattern-consistency finding on that concern"
+      ]
     }
   ]
 }

@@ -128,6 +128,7 @@ for the other skills.
 | Families | `qa-design` | Groups of sibling classes and the conventions they share. |
 | Test suite | `qa-tests` | The systematic check suite and how it declares exclusions. |
 | Library idioms | `qa-source`, `qa-ui-frontend-source` | Core libraries and what idiomatic use of each means. |
+| Patterns | `qa-design`, `pr-review` | The pattern used for each concern, allowed second patterns, and concerns the manifest does not detect. |
 | Docs | `qa-docs`, `qa-docstrings` | Glossary, companion notebooks, API page addresses, rendered docstrings. |
 | Extra categories | QA family, except `qa-assets`, `qa-ui-contract` and `qa-ui-frontend-design` | Review categories of the project, each with a severity. |
 
