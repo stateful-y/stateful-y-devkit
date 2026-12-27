@@ -16,6 +16,7 @@
         "The file .claude/qa-profile.md exists in the demo folder and holds every section of the template in the qa skill",
         "Its Data contract section states the rule on the time column and names CLAUDE.md as the source",
         "Its Layering section states that demo.io does not import from demo.report",
+        "It has a Patterns section, placed after the Library idioms section",
         "A section the project states nothing about holds (none)",
         "No reviewer agent was started"
       ]
