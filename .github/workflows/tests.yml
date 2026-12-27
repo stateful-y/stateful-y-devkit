@@ -54,7 +54,7 @@ jobs:
           # TEMP on every OS, so this also holds on the Windows and macOS legs.
           TMPDIR: ${{ runner.temp }}
         # renovate: datasource=pypi depName=nox
-        run: uvx nox@2026.10.20 -s test_fast-${{ matrix.python-version }}
+        run: uvx nox@2026.12.24 -s test_fast-${{ matrix.python-version }}
 
   # Full test suite runs on Ubuntu when PR is not draft or on main branch
   test-full:
@@ -93,7 +93,7 @@ jobs:
           # is emptied between jobs.
           TMPDIR: ${{ runner.temp }}
         # renovate: datasource=pypi depName=nox
-        run: uvx nox@2026.10.20 -s test-${{ matrix.python-version }}
+        run: uvx nox@2026.12.24 -s test-${{ matrix.python-version }}
 
   lint:
     name: Lint and format
@@ -114,7 +114,7 @@ jobs:
       - name: Run hooks with nox
         run: |
           # renovate: datasource=pypi depName=nox
-          uvx nox@2026.10.20 -s fix
+          uvx nox@2026.12.24 -s fix
 
   # Secret scanning. Runs the gitleaks binary directly (not gitleaks-action, which
   # requires a paid license for private org repos). It is a dependency of the ci-passed
@@ -164,7 +164,7 @@ jobs:
         run: uv run --group tests pytest tests/ -m "not slow and not integration" -n auto --cov=tests --cov-report=xml --cov-fail-under=0
 
       - name: Upload coverage to Codecov (tokenless via OIDC)
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7
         with:
           use_oidc: true
           # Must be the path `[tool.coverage.xml] output` in pyproject.toml writes.
