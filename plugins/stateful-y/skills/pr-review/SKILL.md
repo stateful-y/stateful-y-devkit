@@ -44,11 +44,13 @@ git diff --name-status "$mb"
 git status --porcelain=v1 | sed -n 's/^?? /UNTRACKED /p'
 cat reviews/accepted.md 2>/dev/null || echo "(no reviews/accepted.md yet)"
 python3 {skills}/qa/scripts/qa_manifest.py profile || echo "(no manifest output; using the CI workflows and convention files)"
-python3 {skills}/qa/scripts/qa_manifest.py patterns || echo "(no pattern inventory; judge patterns from the files read, and say so in the report)"
 cat .claude/qa-profile.md 2>/dev/null || echo "(no .claude/qa-profile.md; using manifests and convention files)"
+python3 {skills}/qa/scripts/qa_manifest.py patterns || echo "(no pattern inventory; judge patterns from the files read, and say so in the report)"
+# Only when the project profile (.claude/qa-profile.md) has a Front end section; <source root> is the front-end source root it names:
+python3 {skills}/qa-ui/scripts/qa_ui_manifest.py ts-patterns --frontend-src <source root> || echo "(no front-end pattern inventory; judge front-end patterns from the files read, and say so in the report)"
 ```
 
-Read the convention files the manifest lists. Every reviewer and verifier prompt receives `GATES` and `PROJECT_CONTRACT`, as in the hub's Phase 0. The design lens also receives the `patterns` output as `PATTERN_INVENTORY`. The `patterns` manifest reads the files in the working tree, so its counts include the sites the diff adds.
+Read the convention files the manifest lists. Every reviewer and verifier prompt receives `GATES` and `PROJECT_CONTRACT`, as in the hub's Phase 0. The design lens also receives the `patterns` output as `PATTERN_INVENTORY`, and the `ts-patterns` output, when it ran, as `TS_PATTERN_INVENTORY`. Both manifests read the files in the working tree, so their counts include the sites the diff adds.
 
 The diff runs against the working tree (`git diff "$mb"`, not `"$mb"..HEAD`), so uncommitted edits are in scope; untracked files count as added. Keep the accepted-finding IDs for report synthesis.
 
@@ -93,15 +95,15 @@ Read `{skills}/qa-source/SKILL.md` for the `error-handling` and `contradiction` 
 
 ### design
 
-Read `{skills}/qa-design/SKILL.md` for the layering contract and the category definitions, then apply `dependency-direction`, `base-leakage`, `composition-violation`, and `needless-abstraction` to the changed modules. When the diff touches one of several parallel components, check the change against its siblings for divergence in naming, structure, or tagging. The layering contract is how SOLID is judged here; do not raise generic SOLID findings detached from it.
+Read `{skills}/qa-design/SKILL.md` for the layering contract and the category definitions, then apply `dependency-direction`, `base-leakage`, `composition-violation`, and `needless-abstraction` to the changed modules. When the diff touches one of several parallel components, check the change against its siblings for divergence in naming, structure, or tagging. The layering contract is how SOLID is judged here; do not raise generic SOLID findings detached from it. These four categories judge Python modules: apply only `pattern-consistency` to changed files under the front-end source root.
 
-Then read the Pattern consistency section of `{skills}/qa/SKILL.md`, and apply `pattern-consistency` with `PATTERN_INVENTORY` and the profile's Patterns section. Flag a second pattern in the diff that adds it, because each later diff can add more sites to it, and each site is one more to move. Flag:
+Then read the Pattern consistency section of `{skills}/qa/SKILL.md`, and apply `pattern-consistency` with `PATTERN_INVENTORY` and the profile's Patterns section. For changed files under the front-end source root, use `TS_PATTERN_INVENTORY` in place of `PATTERN_INVENTORY`. Judge them by the rules that the Patterns per stack section of `{skills}/qa-ui/SKILL.md` gives front-end reviewers. Flag a second pattern in the diff that adds it, because each later diff can add more sites to it, and each site is one more to move. Flag:
 
 - Changed code that brings a second pattern into a concern the package handles one way.
 - Changed code that adds sites to a pattern other than the kept pattern (the hub's Which pattern is kept).
 - A diff that moves some sites of a concern to a new pattern and leaves others. List the sites left behind.
 
-Run `git grep` at `{mb}` to confirm that a pattern is new. When step 3 of Which pattern is kept (the pattern most modules use) decides, count the modules at `{mb}` with `git grep`, not in `PATTERN_INVENTORY`, because the inventory includes the sites the diff adds.
+Run `git grep` at `{mb}` to confirm that a pattern is new. When step 3 of Which pattern is kept (the pattern most modules use) decides, count the modules at `{mb}` with `git grep`, not in `PATTERN_INVENTORY` or `TS_PATTERN_INVENTORY`, because the inventories include the sites the diff adds.
 
 A diff that moves every site of a concern to one pattern is not a finding, unless the profile's Patterns section or the convention files name another pattern. Write the suggestion as the hub's Severity and finding format says, and add one site of the kept pattern as an example.
 
@@ -141,7 +143,7 @@ Read `{skills}/qa-source/SKILL.md` for the `needless-complexity`, `duplication`,
 
 Invoking this skill is the user's explicit opt-in to multi-agent orchestration. Use the Workflow tool when it exists. Without it, run the same structure with the sub-agents the agent has, with the same prompts and schemas, still batching the verifiers. With no sub-agents, run each reviewer and verifier one at a time in this session. The report's `Run mode` field states which way it ran.
 
-Build the lens jobs in the main loop from `DIFF_MANIFEST` (each lens gets only the file subset it reviews; every lens gets the src changes, `tests` also gets changed tests, `docs` also gets changed docs and config). Pass them via `args`. Adapt the hub's Workflow script:
+Build the lens jobs in the main loop from `DIFF_MANIFEST` (each lens gets only the file subset it reviews; every lens gets the src changes, `design` also gets changed files under the front-end source root, `tests` also gets changed tests, `docs` also gets changed docs and config). Pass them via `args`. Adapt the hub's Workflow script:
 
 - `name` is `pr-review`, and the phases are Review and Verify. Drop the Consistency phase.
 - Review runs `args.lensJobs`, with the label `review:<lens>`.
@@ -166,7 +168,7 @@ Run mode: <Workflow tool | sub-agents | one at a time in the session>
 - **[file:line](link)** (lens/category) Claim. Evidence. Suggestion.
 
 ### Clean
-Lenses with no surviving findings, and anything not covered (for example a lens skipped because no file matched). When the `patterns` manifest failed, say that `pattern-consistency` was judged without `PATTERN_INVENTORY`.
+Lenses with no surviving findings, and anything not covered (for example a lens skipped because no file matched). When the `patterns` or `ts-patterns` manifest failed, say that `pattern-consistency` was judged without that inventory.
 ```
 
 Use clickable `[file.py:42](src/file.py#L42)` references. With `--report`, also write the same content to `reviews/<YYYY-MM-DD>-pr-review-<branch-slug>.md` with a header carrying branch, base, merge-base, and HEAD sha.
