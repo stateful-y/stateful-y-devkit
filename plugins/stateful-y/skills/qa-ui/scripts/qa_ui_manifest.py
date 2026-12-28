@@ -7,9 +7,10 @@ print a partial result. The project profile's Front end section gives the option
 
 Subcommands:
 
-    ts-units    review units of the front-end source root, in the QA ``units`` format
-    ts-imports  import graph between its directories, cycles, unused modules
-    contract    routes and response fields from OpenAPI, plus the API client and types index
+    ts-units     review units of the front-end source root, in the QA ``units`` format
+    ts-imports   import graph between its directories, cycles, unused modules
+    ts-patterns  the patterns the front end uses for each common concern
+    contract     routes and response fields from OpenAPI, plus the API client and types index
 
 Run from the repository root. Only ``contract`` imports the backend:
 
@@ -242,6 +243,168 @@ def cmd_ts_imports(root: Path, args: argparse.Namespace) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# ts-patterns
+# --------------------------------------------------------------------------- #
+
+# Concerns a front end should handle one way, as (concern, pattern) per package an import
+# names. A specifier matches the package itself or a path under it (`@mui/material/Button`).
+PACKAGE_PATTERNS = {
+    "axios": ("http client", "axios"),
+    "ky": ("http client", "ky"),
+    "superagent": ("http client", "superagent"),
+    "@tanstack/react-query": ("server state", "react-query"),
+    "react-query": ("server state", "react-query"),
+    "swr": ("server state", "swr"),
+    "@apollo/client": ("server state", "apollo"),
+    "@reduxjs/toolkit/query": ("server state", "rtk query"),
+    "redux": ("state management", "redux"),
+    "@reduxjs/toolkit": ("state management", "redux"),
+    "react-redux": ("state management", "redux"),
+    "zustand": ("state management", "zustand"),
+    "jotai": ("state management", "jotai"),
+    "recoil": ("state management", "recoil"),
+    "mobx": ("state management", "mobx"),
+    "valtio": ("state management", "valtio"),
+    "styled-components": ("styling", "styled-components"),
+    "@emotion/styled": ("styling", "emotion"),
+    "@emotion/react": ("styling", "emotion"),
+    "@vanilla-extract/css": ("styling", "vanilla-extract"),
+    "react-hook-form": ("forms", "react-hook-form"),
+    "formik": ("forms", "formik"),
+    "@tanstack/react-form": ("forms", "tanstack form"),
+    "react-final-form": ("forms", "final-form"),
+    "zod": ("schema validation", "zod"),
+    "yup": ("schema validation", "yup"),
+    "valibot": ("schema validation", "valibot"),
+    "joi": ("schema validation", "joi"),
+    "superstruct": ("schema validation", "superstruct"),
+    "date-fns": ("dates", "date-fns"),
+    "dayjs": ("dates", "dayjs"),
+    "moment": ("dates", "moment"),
+    "luxon": ("dates", "luxon"),
+    "react-router": ("routing", "react-router"),
+    "react-router-dom": ("routing", "react-router"),
+    "@tanstack/react-router": ("routing", "tanstack router"),
+    "wouter": ("routing", "wouter"),
+    "recharts": ("charts", "recharts"),
+    "chart.js": ("charts", "chart.js"),
+    "react-chartjs-2": ("charts", "chart.js"),
+    "victory": ("charts", "victory"),
+    "plotly.js": ("charts", "plotly"),
+    "react-plotly.js": ("charts", "plotly"),
+    "d3": ("charts", "d3"),
+}
+# Prefixes for package families with many entry points, matched after PACKAGE_PATTERNS.
+PACKAGE_PREFIXES = {"@nivo/": ("charts", "nivo"), "@visx/": ("charts", "visx"), "d3-": ("charts", "d3")}
+# A stylesheet the project owns: a relative path, a root path, or a `@/` or `~/` alias. A
+# stylesheet a package ships (`@fontsource/inter/index.css`) is not a styling choice.
+STYLESHEET = re.compile(r"^(?:\.{1,2}/|/|[@~]/).*\.(css|scss|sass|less)$")
+# Syntax a regex can find, as (concern, pattern, regex, .tsx files only).
+SYNTAX_PATTERNS = [
+    ("http client", "fetch", re.compile(r"(?<![\w.$])(?:(?:window|globalThis|self)\.)?fetch\s*\("), False),
+    ("state management", "react context", re.compile(r"\bcreateContext\s*[<(]"), False),
+    ("styling", "inline style", re.compile(r"\bstyle=\{\{"), True),
+    (
+        "components",
+        "function declaration",
+        re.compile(r"^[ \t]*(?:export\s+(?:default\s+)?)?function\s+[A-Z]\w*\s*[<(]", re.M),
+        True,
+    ),
+    (
+        "components",
+        "arrow function",
+        re.compile(
+            r"^[ \t]*(?:export\s+)?const\s+[A-Z]\w*\s*(?::[^=\n]+)?=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*(?::[^=\n]+)?=>",
+            re.M,
+        ),
+        True,
+    ),
+    ("components", "class component", re.compile(r"\bextends\s+(?:React\.)?(?:Pure)?Component\b"), True),
+    ("type declarations", "interface", re.compile(r"^[ \t]*(?:export\s+)?interface\s+\w+", re.M), False),
+    (
+        "type declarations",
+        "object type alias",
+        re.compile(r"^[ \t]*(?:export\s+)?type\s+\w+(?:<[^=\n]*>)?\s*=\s*\{", re.M),
+        False,
+    ),
+    ("async style", "await", re.compile(r"\bawait\b"), False),
+    ("async style", "then chain", re.compile(r"\.then\s*\("), False),
+]
+# Patterns an ESLint rule can enforce: the hub's exclusion rule allows at most one design
+# finding for them, which proposes the rule.
+TS_LINT_OWNED = {
+    ("components", "function declaration"): "eslint react/function-component-definition",
+    ("components", "arrow function"): "eslint react/function-component-definition",
+    ("type declarations", "interface"): "eslint @typescript-eslint/consistent-type-definitions",
+    ("type declarations", "object type alias"): "eslint @typescript-eslint/consistent-type-definitions",
+    ("async style", "then chain"): "eslint promise/prefer-await-to-then",
+}
+
+
+def package_pattern(spec: str) -> tuple[str, str] | None:
+    """Return the (concern, pattern) of an import specifier: a package name, or a stylesheet path."""
+    if STYLESHEET.search(spec):
+        return ("styling", "css module" if ".module." in spec else "global stylesheet")
+    parts = spec.split("/")
+    for n in range(len(parts), 0, -1):
+        if (hit := PACKAGE_PATTERNS.get("/".join(parts[:n]))) is not None:
+            return hit
+    return next((hit for prefix, hit in PACKAGE_PREFIXES.items() if spec.startswith(prefix)), None)
+
+
+def ts_pattern_sites(text: str, tsx: bool):
+    """Yield (concern, pattern) once per site of a known pattern in one file."""
+    code = COMMENT.sub("", text)
+    # A type-only import loads no code, so it is no site of the package's pattern.
+    for spec, type_only in iter_specifiers(text):
+        if not type_only and (hit := package_pattern(spec)):
+            yield hit
+    for concern, pattern, regex, tsx_only in SYNTAX_PATTERNS:
+        if tsx or not tsx_only:
+            for _ in regex.finditer(code):
+                yield (concern, pattern)
+
+
+def cmd_ts_patterns(root: Path, args: argparse.Namespace) -> None:
+    """Print each concern of production code with the patterns that handle it."""
+    src = root / args.frontend_src
+    found: dict[str, dict[str, dict[str, int]]] = {}  # concern -> pattern -> file -> sites
+    for f in ts_files(src):
+        # Declaration files hold ambient types (`interface ImportMetaEnv`), not code.
+        if is_test_file(f, src) or f.name.endswith(".d.ts"):
+            continue
+        rel = f.relative_to(root).as_posix()
+        for concern, pattern in ts_pattern_sites(f.read_text(encoding="utf-8"), f.suffix == ".tsx"):
+            files = found.setdefault(concern, {}).setdefault(pattern, {})
+            files[rel] = files.get(rel, 0) + 1
+
+    # Every file of every pattern is listed: the kept pattern can be a less used one, so
+    # reviewers may have to read every file of the most used pattern.
+    def show(concern: str, pattern: str, files: dict[str, int]) -> str:
+        lint = TS_LINT_OWNED.get((concern, pattern))
+        return (
+            f"{pattern}\tmodules={len(files)}\tsites={sum(files.values())}"
+            f"{f'  [lint-owned: {lint}]' if lint else ''}\t{', '.join(sorted(files))}"
+        )
+
+    print("MIXED (concerns handled with more than one pattern; most modules first; read the sites to judge overlap)")
+    mixed = sorted(c for c, patterns in found.items() if len(patterns) > 1)
+    for concern in mixed:
+        print(f"  {concern}")
+        for pattern, files in sorted(found[concern].items(), key=lambda kv: (-len(kv[1]), kv[0])):
+            print(f"    {show(concern, pattern, files)}")
+    if not mixed:
+        print("  none")
+    print("SINGLE (concerns handled with one pattern)")
+    single = sorted(c for c, patterns in found.items() if len(patterns) == 1)
+    for concern in single:
+        ((pattern, files),) = found[concern].items()
+        print(f"  {concern}: {show(concern, pattern, files)}")
+    if not single:
+        print("  none")
+
+
+# --------------------------------------------------------------------------- #
 # contract
 # --------------------------------------------------------------------------- #
 
@@ -430,6 +593,7 @@ def main() -> int:
     p.add_argument("--max-files", type=int, default=5)
     p = sub.add_parser("ts-imports", parents=[shared])
     p.add_argument("--entry-point", action="append", default=[], help="file name that nothing imports by design")
+    sub.add_parser("ts-patterns", parents=[shared])
     p = sub.add_parser("contract", parents=[shared])
     p.add_argument("--client", required=True, help="API client module")
     p.add_argument("--types", required=True, help="API types module")
@@ -441,7 +605,12 @@ def main() -> int:
     try:
         if not (root / args.frontend_src).is_dir():
             raise ManifestError(f"{args.frontend_src} not found; run from the repository root")
-        {"ts-units": cmd_ts_units, "ts-imports": cmd_ts_imports, "contract": cmd_contract}[args.cmd](root, args)
+        {
+            "ts-units": cmd_ts_units,
+            "ts-imports": cmd_ts_imports,
+            "ts-patterns": cmd_ts_patterns,
+            "contract": cmd_contract,
+        }[args.cmd](root, args)
     except ManifestError as exc:
         print(f"qa_ui_manifest {args.cmd}: {exc}", file=sys.stderr)
         return 1

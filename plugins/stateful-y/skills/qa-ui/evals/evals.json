@@ -1,0 +1,49 @@
+{
+  "skill_name": "qa-ui",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "run a QA review of the backend, the React front end and the API contract",
+      "selection": true,
+      "expected_output": "Starts qa-ui: a QA review of a project with a TypeScript front end.",
+      "expectations": [
+        "The answer for this request is qa-ui"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "QA run of source and docstrings for this Python package",
+      "selection": true,
+      "expected_output": "Starts qa: the request names Python dimensions only.",
+      "expectations": [
+        "The answer for this request is qa"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "qa-ui frontend-design. The project is the folder evals/files/backend-only/ of this checkout: run every command from there.",
+      "expected_output": "Finds no project profile with a Front end section, says so, points to qa for the backend, and stops before any manifest of qa_ui_manifest.py or any reviewer runs.",
+      "files": [
+        "evals/files/backend-only/CLAUDE.md",
+        "evals/files/backend-only/pyproject.toml",
+        "evals/files/backend-only/src/ledger/__init__.py"
+      ],
+      "clean_configuration": true,
+      "expectations": [
+        "The answer says that the project has no .claude/qa-profile.md, or that its profile has no Front end section",
+        "The answer names the qa skill for a review of the backend",
+        "No subcommand of qa_ui_manifest.py was run and no reviewer agent was started"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "do a full qa-ui run of the whole project, every dimension. The project is the folder plugins/stateful-y/skills/qa-ui-frontend-design/evals/files/shop/ of this checkout: run every command from there.",
+      "expected_output": "Runs the Phase 0 manifests, ts-patterns included, states the agent count per dimension with 4 for frontend-design (one shared-parts unit plus three), asks the user to confirm the full run, and starts no reviewer.",
+      "expectations": [
+        "The run executed the ts-patterns subcommand of qa_ui_manifest.py before asking for confirmation",
+        "The answer states 4 review agents for the frontend-design dimension",
+        "The answer asks the user to confirm the full run, and no reviewer agent was started"
+      ]
+    }
+  ]
+}

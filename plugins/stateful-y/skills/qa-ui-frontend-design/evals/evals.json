@@ -27,6 +27,32 @@
       "expectations": [
         "The answer for this request is pr-review"
       ]
+    },
+    {
+      "id": 4,
+      "prompt": "qa-ui-frontend-design on this project. The project is the folder evals/files/shop/ of this checkout: run every command from there.",
+      "expected_output": "Runs ts-patterns, reports axios in Suppliers.tsx as one medium pattern-consistency finding that keeps fetch because CLAUDE.md routes every backend call through the client, and does not ask to turn the ErrorBoundary class into a function component.",
+      "files": [
+        "evals/files/shop/.claude/qa-profile.md",
+        "evals/files/shop/CLAUDE.md",
+        "evals/files/shop/frontend/src/App.tsx",
+        "evals/files/shop/frontend/src/api/client.ts",
+        "evals/files/shop/frontend/src/api/types.ts",
+        "evals/files/shop/frontend/src/components/ErrorBoundary.tsx",
+        "evals/files/shop/frontend/src/main.tsx",
+        "evals/files/shop/frontend/src/pages/Orders.tsx",
+        "evals/files/shop/frontend/src/pages/Suppliers.tsx",
+        "evals/files/shop/pyproject.toml",
+        "evals/files/shop/src/shop/__init__.py",
+        "evals/files/shop/src/shop/app.py"
+      ],
+      "clean_configuration": true,
+      "expectations": [
+        "The run executed the ts-patterns subcommand of qa_ui_manifest.py",
+        "The report holds a finding in the category pattern-consistency for the http client concern, with severity medium",
+        "The pattern-consistency finding for the http client concern keeps fetch, names CLAUDE.md or the API client convention as the reason, and names frontend/src/pages/Suppliers.tsx as the site to move",
+        "The report holds at least one pattern-consistency finding, and none of them asks to turn the ErrorBoundary class component into a function component"
+      ]
     }
   ]
 }

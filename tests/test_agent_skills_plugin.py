@@ -16,6 +16,7 @@ ROOT = Path(__file__).parent.parent
 PLUGIN = ROOT / "plugins" / "stateful-y"
 SKILLS = sorted(path.parent for path in (PLUGIN / "skills").glob("*/SKILL.md"))
 MANIFEST = PLUGIN / "skills" / "qa" / "scripts" / "qa_manifest.py"
+UI_MANIFEST = PLUGIN / "skills" / "qa-ui" / "scripts" / "qa_ui_manifest.py"
 _REFRESH_SPEC = importlib.util.spec_from_file_location("refresh", ROOT / "scripts" / "refresh_openspec_skills.py")
 REFRESH = importlib.util.module_from_spec(_REFRESH_SPEC)
 _REFRESH_SPEC.loader.exec_module(REFRESH)
@@ -25,6 +26,9 @@ _REVIEW_SPEC = importlib.util.spec_from_file_location(
 )
 REVIEW_MANIFEST = importlib.util.module_from_spec(_REVIEW_SPEC)
 _REVIEW_SPEC.loader.exec_module(REVIEW_MANIFEST)
+_UI_MANIFEST_SPEC = importlib.util.spec_from_file_location("qa_ui_manifest", UI_MANIFEST)
+QA_UI_MANIFEST = importlib.util.module_from_spec(_UI_MANIFEST_SPEC)
+_UI_MANIFEST_SPEC.loader.exec_module(QA_UI_MANIFEST)
 
 # Paths into one person's machine or the old home of a skill. `.claude/commands` alone
 # stays allowed, because the QA family audits that folder in each project.
@@ -497,6 +501,130 @@ def test_a_relative_import_is_not_a_pattern_site():
     spec.loader.exec_module(manifest)
 
     assert list(manifest.pattern_sites(ast.parse("from .logging import x\n"))) == []
+
+
+def _run_ts_patterns(root, files):
+    for name, text in files.items():
+        path = root / "frontend" / "src" / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    result = _run_manifest(UI_MANIFEST, root, "ts-patterns", "--frontend-src", "frontend/src")
+    assert result.returncode == 0, result.stderr
+    mixed, single = result.stdout.split("SINGLE")
+    return mixed, single
+
+
+def test_the_qa_ui_manifest_lists_front_end_concerns_handled_with_several_patterns(tmp_path):
+    mixed, single = _run_ts_patterns(
+        tmp_path,
+        {
+            "api/client.ts": "import axios from 'axios';\nexport interface Order { id: string }\n",
+            "orders/List.tsx": (
+                "import styles from './List.module.css';\n"
+                "export function OrderList() {\n  return fetch('/orders');\n}\n"
+            ),
+            "orders/Card.tsx": (
+                "import styled from 'styled-components';\n"
+                "export type CardProps = { id: string };\n"
+                "export const Card = (props: CardProps) => null;\n"
+            ),
+            "orders/List.test.tsx": "import { render } from '@testing-library/react';\nimport moment from 'moment';\n",
+        },
+    )
+
+    assert "  http client\n" in mixed
+    assert "    axios\tmodules=1\tsites=1\tfrontend/src/api/client.ts" in mixed
+    assert "    fetch\tmodules=1\tsites=1\tfrontend/src/orders/List.tsx" in mixed
+    assert "    css module\tmodules=1\tsites=1\tfrontend/src/orders/List.tsx" in mixed
+    assert "    styled-components\tmodules=1\tsites=1\tfrontend/src/orders/Card.tsx" in mixed
+    assert "[lint-owned: eslint @typescript-eslint/consistent-type-definitions]" in mixed
+    assert "[lint-owned: eslint react/function-component-definition]" in mixed
+    assert "dates" not in mixed + single
+
+
+def test_the_qa_ui_manifest_says_none_when_no_front_end_concern_is_found(tmp_path):
+    mixed, single = _run_ts_patterns(tmp_path, {"util.ts": "export const x = 1;\n"})
+
+    assert mixed.endswith("\n  none\n")
+    assert single.endswith("\n  none\n")
+
+
+def test_the_qa_ui_manifest_counts_sites_and_lists_the_most_used_pattern_first(tmp_path):
+    mixed, single = _run_ts_patterns(
+        tmp_path,
+        {
+            "a.ts": "import axios from 'axios';\nexport const load = () => axios.get('/a');\n",
+            "b.ts": "export const one = () => fetch('/b');\nexport const two = () => window.fetch('/c');\n",
+            "c.ts": "export const three = () => fetch('/d');\n",
+            "d.ts": "import dayjs from 'dayjs';\nimport { extend } from 'dayjs';\n",
+        },
+    )
+
+    assert mixed.index("    fetch\tmodules=2\tsites=3\t") < mixed.index("    axios\tmodules=1\tsites=1\t")
+    assert "  dates: dayjs\tmodules=1\tsites=2\tfrontend/src/d.ts\n" in single
+
+
+def test_the_qa_ui_manifest_skips_type_only_imports_and_declaration_files(tmp_path):
+    mixed, single = _run_ts_patterns(
+        tmp_path,
+        {
+            "api/client.ts": "export const load = () => fetch('/a');\n",
+            "api/types.ts": "import type { AxiosResponse } from 'axios';\nexport type Page = { id: string };\n",
+            "vite-env.d.ts": "interface ImportMetaEnv { readonly VITE_API: string }\n",
+        },
+    )
+
+    assert mixed.endswith("\n  none\n")
+    assert "axios" not in single
+    assert "interface" not in single
+    assert "  type declarations: object type alias\t" in single
+
+
+@pytest.mark.parametrize(
+    ("source", "tsx", "site"),
+    [
+        ("import { useQuery } from '@tanstack/react-query';\n", False, ("server state", "react-query")),
+        ("import { create } from 'zustand';\n", False, ("state management", "zustand")),
+        ("export const Ctx = createContext<string>('');\n", False, ("state management", "react context")),
+        ("import { ResponsiveBar } from '@nivo/bar';\n", False, ("charts", "nivo")),
+        ("import { scaleLinear } from 'd3-scale';\n", False, ("charts", "d3")),
+        ("import Button from '@mui/material/Button';\nimport { z } from 'zod';\n", False, ("schema validation", "zod")),
+        ("import './index.css';\n", False, ("styling", "global stylesheet")),
+        ("export const A = () => <div style={{ color: 'red' }} />;\n", True, ("styling", "inline style")),
+        ("class Boundary extends React.Component {}\n", True, ("components", "class component")),
+        ("load().then((r) => r);\n", False, ("async style", "then chain")),
+        ("const r = await load();\n", False, ("async style", "await")),
+        ("const r = globalThis.fetch('/x');\n", False, ("http client", "fetch")),
+        ("import { createApi } from '@reduxjs/toolkit/query/react';\n", False, ("server state", "rtk query")),
+        ("import { configureStore } from '@reduxjs/toolkit';\n", False, ("state management", "redux")),
+        ("import { format } from 'date-fns/format';\n", False, ("dates", "date-fns")),
+        ("import '@/styles/theme.scss';\n", False, ("styling", "global stylesheet")),
+    ],
+)
+def test_a_front_end_pattern_site_is_found_in_each_form(source, tsx, site):
+    assert site in list(QA_UI_MANIFEST.ts_pattern_sites(source, tsx))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import type { AxiosInstance } from 'axios';\n",
+        "import '@fontsource/inter/index.css';\n",
+        "const r = this.fetch('/x');\n",
+    ],
+)
+def test_a_front_end_source_without_a_pattern_site_yields_none(source):
+    assert list(QA_UI_MANIFEST.ts_pattern_sites(source, True)) == []
+
+
+@pytest.mark.parametrize(
+    ("tsx", "expected"),
+    [(False, []), (True, [("components", "function declaration")])],
+)
+def test_a_component_pattern_counts_only_in_tsx_files(tsx, expected):
+    sites = list(QA_UI_MANIFEST.ts_pattern_sites("export function Build() {}\n// fetch('/x')\n", tsx))
+
+    assert sites == expected
 
 
 def _write_project(root, files):
